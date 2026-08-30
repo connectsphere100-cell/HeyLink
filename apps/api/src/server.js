@@ -21,7 +21,9 @@ const app = express();
 const server = http.createServer(app);
 // Hosting platforms such as Railway inject PORT and route traffic to it.
 // Keep API_PORT only as a local-development fallback.
-const port = Number(process.env.PORT || process.env.API_PORT || 5050);
+const rawPort=process.env.PORT||process.env.API_PORT||'5050';
+const port=Number.parseInt(rawPort,10);
+if(!Number.isInteger(port)||port<1||port>65535)throw new Error(`Invalid server port: ${rawPort}`);
 const jwtSecret = process.env.JWT_SECRET;
 const isProduction = process.env.NODE_ENV === 'production';
 if(isProduction && (!jwtSecret || jwtSecret.length < 32)) throw new Error('JWT_SECRET must be at least 32 characters in production');
@@ -34,7 +36,7 @@ const embeddingBaseURL=String(process.env.EMBEDDING_BASE_URL||'').trim()||undefi
 const embeddingClient=embeddingApiKey?new OpenAI({apiKey:embeddingApiKey,baseURL:embeddingBaseURL}):null;
 const sessions = new Map();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const sessionRoot = path.resolve(__dirname, '..', process.env.SESSION_DATA_DIR || 'data/sessions');
+let sessionRoot = path.resolve(__dirname, '..', process.env.SESSION_DATA_DIR || 'data/sessions');
 const allowedOrigins = (process.env.WEB_ORIGIN || 'http://localhost:5173').split(',').map(x => x.trim()).filter(Boolean);
 const io = new Server(server, { cors: { origin: allowedOrigins, credentials: true } });
 const integrationKeySource=process.env.INTEGRATION_ENCRYPTION_KEY||(!isProduction?jwtSecret:'');
@@ -66,7 +68,8 @@ function wsId(req){ return oid(req.user.workspaceId); }
 function publicUser(u){ return {id:id(u),email:u.email,displayName:u.displayName,role:u.role,workspaceId:u.workspaceId?String(u.workspaceId):null}; }
 function verifyMetaSignature(req,res,next){const secret=process.env.META_APP_SECRET;if(!secret){if(isProduction)return res.status(503).json({error:'META_APP_SECRET is not configured'});return next();}const supplied=String(req.headers['x-hub-signature-256']||'');const expected='sha256='+crypto.createHmac('sha256',secret).update(req.rawBody||Buffer.alloc(0)).digest('hex');const a=Buffer.from(supplied),b=Buffer.from(expected);if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(401);next();}
 
-app.get('/health',(_req,res)=>res.json({ok:true,time:new Date().toISOString()}));
+app.get('/',(_req,res)=>res.status(200).json({ok:true,service:'heylink-api'}));
+app.get('/health',(_req,res)=>res.status(200).json({ok:true,service:'heylink-api',uptimeSeconds:Math.floor(process.uptime()),time:new Date().toISOString()}));
 app.get('/ready',asyncRoute(async(_req,res)=>{const db=mongoose.connection.readyState===1;res.status(db?200:503).json({ok:db,database:db?'connected':'disconnected',time:new Date().toISOString()});}));
 app.post('/auth/login', asyncRoute(async(req,res)=>{ const email=String(req.body?.email||'').trim().toLowerCase(); const password=String(req.body?.password||''); const user=await User.findOne({email,active:true}); if(!user || !(await bcrypt.compare(password,user.passwordHash)))return res.status(401).json({error:'Invalid credentials'}); res.json({token:tokenFor(user),user:publicUser(user)}); }));
 app.post('/auth/google',asyncRoute(async(req,res)=>{const credential=String(req.body?.credential||'');const clientId=String(process.env.GOOGLE_CLIENT_ID||'');if(!clientId)return res.status(503).json({error:'Google sign-in is not configured'});if(!credential)return res.status(400).json({error:'Google credential is required'});const verify=await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);if(!verify.ok)return res.status(401).json({error:'Invalid Google credential'});const profile=await verify.json();if(profile.aud!==clientId||profile.email_verified!=='true')return res.status(401).json({error:'Invalid Google credential'});const email=String(profile.email||'').toLowerCase();let user=await User.findOne({email});if(user&&!user.active)return res.status(403).json({error:'This account is disabled'});if(user?.googleId&&user.googleId!==profile.sub)return res.status(409).json({error:'This email is linked to a different Google account'});if(!user){const displayName=String(profile.name||email.split('@')[0]||'New Business').trim();const slugBase=displayName.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,40)||'business';const workspace=await Workspace.create({name:`${displayName}'s Business`,slug:`${slugBase}-${crypto.randomBytes(3).toString('hex')}`,plan:'FREE',conversationLimit:20,aiActionLimit:50});try{user=await User.create({email,passwordHash:await bcrypt.hash(crypto.randomBytes(32).toString('hex'),12),displayName,googleId:profile.sub,role:'OWNER',workspaceId:workspace._id,active:true});}catch(err){await Workspace.deleteOne({_id:workspace._id});if(err?.code===11000){user=await User.findOne({email});if(!user)throw err;}else throw err;}}else if(!user.googleId){user.googleId=profile.sub;if(!user.displayName&&profile.name)user.displayName=profile.name;await user.save();}res.json({token:tokenFor(user),user:publicUser(user)});}));
@@ -379,9 +382,11 @@ async function connectMongo(){
   const existing=await WhatsappSession.find({mode:'QR',status:{$in:['connected','disconnected','qr']}}).sort({createdAt:-1}).catch(()=>[]);const restored=new Set();for(const s of existing){const workspace=String(s.workspaceId);if(restored.has(workspace)){await WhatsappSession.updateOne({_id:s._id},{$set:{status:'disconnected'}}).catch(()=>{});continue;}restored.add(workspace);startQrSession(s).catch(err=>logger.warn({err,sessionId:String(s._id)},'session restore failed'));}
 }
 async function main(){
-  await fs.mkdir(sessionRoot,{recursive:true});
-  server.listen(port,'0.0.0.0',()=>console.log(`WhatsApp Agent API running on 0.0.0.0:${port}`));
+  server.on('error',err=>{logger.fatal({err,host:'0.0.0.0',port},'HTTP server failed to listen');process.exit(1);});
+  server.listen(port,'0.0.0.0',()=>logger.info({host:'0.0.0.0',port,nodeEnv:process.env.NODE_ENV||'development'},'HTTP server listening'));
   mongoose.connection.on('disconnected',()=>logger.warn('MongoDB disconnected'));
+  try{await fs.mkdir(sessionRoot,{recursive:true});}
+  catch(err){const fallback=path.join('/tmp','heylink-sessions');logger.warn({err,configuredPath:sessionRoot,fallback},'WhatsApp session directory unavailable; using temporary storage');sessionRoot=fallback;await fs.mkdir(sessionRoot,{recursive:true});}
   await connectMongo();
   setInterval(()=>connectMongo().catch(err=>logger.error({err},'MongoDB retry failed')),10000).unref();
   setInterval(()=>runSyncWorker().catch(err=>logger.error({err},'Durable sync worker cycle failed')),5000).unref();
