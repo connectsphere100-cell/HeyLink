@@ -51,7 +51,7 @@ const UserSchema = new Schema({
 
 const ProductSchema = new Schema({
   workspaceId: { type:Schema.Types.ObjectId, ref:'Workspace', required:true, index:true },
-  name: { type:String, required:true }, sku:String, description:String, category:String,
+  name: { type:String, required:true }, sku:String, description:String, category:String, productUrl:String, imageUrl:String,
   price:{type:Number,default:0,min:0}, stock:{type:Number,default:0,min:0}, active:{type:Boolean,default:true}, externalId:String
 }, baseOptions);
 ProductSchema.index({workspaceId:1,sku:1},{sparse:true});
@@ -76,11 +76,11 @@ const OrderSchema = new Schema({
 OrderSchema.pre('validate',async function(){if(this.source==='shopzen-whatsapp-hub'||this.isModified('status')&&!this.isNew)return;const Rule=this.model('BusinessRule');const now=new Date();const rules=await Rule.find({workspaceId:this.workspaceId,type:'QUANTITY_DISCOUNT',active:true,$and:[{$or:[{startAt:null},{startAt:{$lte:now}}]},{$or:[{endAt:null},{endAt:{$gte:now}}]}]}).sort({priority:1}).lean();const eligible=rules.filter(rule=>{const quantity=(this.items||[]).filter(x=>!rule.conditions?.sku||String(x.sku)===String(rule.conditions.sku)).reduce((n,x)=>n+Number(x.quantity||0),0);return quantity>=Number(rule.conditions?.minQuantity||1);}).sort((a,b)=>Number(b.actions?.percent||0)-Number(a.actions?.percent||0));const best=eligible[0];if(!best){this.discounts=[];this.discountTotal=0;return;}const percent=Math.min(100,Math.max(0,Number(best.actions?.percent||0)));const amount=Number((Number(this.subtotal||0)*percent/100).toFixed(2));this.discounts=[{ruleId:String(best._id),name:best.name,type:best.type,percent,amount}];this.discountTotal=amount;this.total=Math.max(0,Number(this.subtotal||0)-amount);});
 
 const ConversationSchema = new Schema({
-  workspaceId:{type:Schema.Types.ObjectId,ref:'Workspace',required:true,index:true}, phone:{type:String,required:true}, whatsappJid:String, customerName:String, status:{type:String,enum:['OPEN','HUMAN','CLOSED'],default:'OPEN'}, humanHandoff:{type:Boolean,default:false}, unreadCount:{type:Number,default:0}, sentiment:{type:String,enum:['positive','neutral','negative'],default:'neutral'}
+  workspaceId:{type:Schema.Types.ObjectId,ref:'Workspace',required:true,index:true}, phone:{type:String,required:true}, whatsappJid:String, customerName:String, status:{type:String,enum:['OPEN','HUMAN','CLOSED'],default:'OPEN'}, humanHandoff:{type:Boolean,default:false}, aiEnabled:{type:Boolean,default:true,index:true}, unreadCount:{type:Number,default:0}, sentiment:{type:String,enum:['positive','neutral','negative'],default:'neutral'}
 },baseOptions);
 ConversationSchema.index({workspaceId:1,phone:1},{unique:true});
 
-const MessageSchema = new Schema({conversationId:{type:Schema.Types.ObjectId,ref:'Conversation',required:true,index:true},direction:{type:String,enum:['in','out'],required:true},body:{type:String,required:true},externalId:String,status:{type:String,default:'sent'}},baseOptions);
+const MessageSchema = new Schema({conversationId:{type:Schema.Types.ObjectId,ref:'Conversation',required:true,index:true},direction:{type:String,enum:['in','out'],required:true},body:{type:String,required:true},media:{type:Schema.Types.Mixed,default:null},externalId:String,status:{type:String,default:'sent'}},baseOptions);
 MessageSchema.index({externalId:1},{unique:true,sparse:true});
 
 const IntegrationSchema = new Schema({workspaceId:{type:Schema.Types.ObjectId,ref:'Workspace',required:true,index:true},type:{type:String,required:true},name:{type:String,required:true},baseUrl:String,apiKeyEncrypted:String,config:{type:Schema.Types.Mixed,default:()=>({})},active:{type:Boolean,default:true}},baseOptions);
