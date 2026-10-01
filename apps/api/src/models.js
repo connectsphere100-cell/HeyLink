@@ -119,7 +119,8 @@ const ConversationStateSchema = new Schema({
   stage:{type:String,enum:['DISCOVERY','PRODUCT_SELECTED','QUANTITY_COLLECTED','CUSTOMER_DETAILS','ORDER_REVIEW','CUSTOMER_CONFIRMED','TOOL_EXECUTION','CONFIRMED','FAILED'],default:'DISCOVERY'},
   intent:{type:String,default:'unknown'},selectedProducts:{type:[Schema.Types.Mixed],default:[]},
   constraints:{type:Schema.Types.Mixed,default:()=>({})},collectedFields:{type:Schema.Types.Mixed,default:()=>({})},
-  missingFields:{type:[String],default:[]},pendingOrder:{type:Schema.Types.Mixed,default:null},summary:{type:String,default:''}
+  missingFields:{type:[String],default:[]},pendingOrder:{type:Schema.Types.Mixed,default:null},summary:{type:String,default:''},
+  lastInboundAt:{type:Date,default:null,index:true},followupCount:{type:Number,default:0},lastFollowupAt:{type:Date,default:null}
 },baseOptions);
 
 const KnowledgeChunkSchema = new Schema({
